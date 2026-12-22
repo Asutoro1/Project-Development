@@ -7,7 +7,7 @@ import platform
 import socket
 import subprocess
 import json
-
+import winreg
 
 def create_database():
     #Database and table creation
@@ -41,9 +41,22 @@ def create_database():
             purchase_date TEXT
             )
         """)
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS software(
+            software_id INTEGER PRIMARY KEY AUTOINCREMENT, 
+            asset_id TEXT REFERENCES Assets, 
+            name TEXT,
+            model TEXT,
+            version TEXT,
+            manufacturer TEXT
+            )
+            """)
     mydb.commit()
     mydb.close()
     print("Database created!")
+
+
+
 def main_menu():
     print("Welcome to the Scottish Glen system")
     print("What option would you like to do")
@@ -145,7 +158,7 @@ def edit_employee():
             UPDATE Employee
             SET first_name = ?, last_name = ?, email = ?, department = ?
             WHERE employee_id = ?
-        """, (first_name, last_name, email, department))
+        """, (first_name, last_name, email, department, employee_id))
     print("employee data successfully changed.")
 def delete_employee():
     employee_id = input("Enter the employee ID that you would like to delete:")
@@ -167,11 +180,16 @@ def asset_menu():
     print("Welcome to the Scottish Glen Asset tracking system")
     print("What option would you like to do")
     print()
-    print("1. Add a new asset")
-    print("2. View all assets")
-    print("3. Edit an asset")
-    print("4. Delete an asset")
-    print("5. Exit")
+    print("1. Add a new hardware asset")
+    print("2. Add a new software asset")
+    print("3. View all hardware assets")
+    print("4. View all software assets")
+    print("5. Edit a hardware asset")
+    print("6. Edit a software asset")
+    print("7. Delete a hardware asset")
+    print("8. Delete a software asset")
+    print("9. Delete all software associated with an asset")
+    print("10. Exit")
     print()
     print("Please select an option from the above menu")
 
@@ -181,7 +199,7 @@ def select_option3():
     while not valid_option:
         try:
             choice = int(input("Option Selected: "))
-            if choice in (1,2,3,4,5):
+            if choice in (1,2,3,4,5,6,7,8,9):
                 valid_option = True
             else:
                 print("please enter a valid option")
@@ -238,8 +256,32 @@ def get_device_information():
         system_type,
         ipaddress
     )
+def _windows_software():
+    # This reads installed programs from the registry's Uninstall keys 
+    path = r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall"
+    views = [(winreg.HKEY_LOCAL_MACHINE, winreg.KEY_WOW64_64KEY),
+             (winreg.HKEY_LOCAL_MACHINE, winreg.KEY_WOW64_32KEY),
+             (winreg.HKEY_CURRENT_USER, 0)]
+    for hive, view in views:
+        try:
+            root = winreg.OpenKey(hive, path, 0, winreg.KEY_READ | view)
+        except OSError:
+            continue
+        with root:
+            for i in range(winreg.QueryInfoKey(root)[0]):
+                try:
+                    with winreg.OpenKey(root, winreg.EnumKey(root, i)) as app:
+                        name = winreg.QueryValueEx(app, "DisplayName")[0]
+                        try:
+                            version = winreg.QueryValueEx(app, "DisplayVersion")[0]
+                        except OSError:
+                            version = ""
+                        yield name, str(version)
+    
+                except OSError:
+                    continue
 
-def adding_asset():
+def adding_asset1():
     #Function that will be used to add a new assets to the database.
     
     # Collect device information automatically
@@ -253,8 +295,28 @@ def adding_asset():
             VALUES(?, ?, ?, ?, ?)
         """, device)
     print(f"Asset offically tracked:")
-def view_assets():
-    #This function will show all the asset data currently collected
+def adding_asset2():
+    #Scans the users current device they are using this from and links its software to an existing asset
+    asset_id = input("Enter the asset ID for the assets software that you would like to track:").strip()
+
+    with sqlite3.connect("AssetTracking.db") as mydb:
+        cursor = mydb.cursor()
+        cursor.execute("SELECT manufacturer, model FROM Assets WHERE asset_id = ?", (asset_id,))
+        asset = cursor.fetchone()
+        if asset is None:
+            print("Asset not found. Add the hardware asset first.")
+            return
+        manufacturer, model = asset
+        rows = [(asset_id, name, version, manufacturer, model)
+                for name, version in sorted(set(_windows_software()))]
+        #Replace the old list so scanning twice does not create duplicates
+        cursor.execute("DELETE FROM software WHERE asset_id = ?", (asset_id,))
+        cursor.executemany("""INSERT INTO software
+            (asset_id, name, version, manufacturer, model) VALUES (?, ?, ?, ?, ?)
+            """, rows)
+    print(f"Software officially tracked: {len(rows)} programs")
+def view_assets1():
+    #This function will show all the hardware asset data currently collected
     with sqlite3.connect("AssetTracking.db") as mydb:
         cursor = mydb.cursor()
         cursor.execute("SELECT * FROM Assets")
@@ -264,8 +326,19 @@ def view_assets():
         return
     for asset in assets:
         print(asset)
+def view_assets2():
+    #This function will show the software assets
+    with sqlite3.connect("AssetTracking.db") as mydb:
+        cursor = mydb.cursor()
+        cursor.execute("SELECT rowid, asset_id, name, model, version, manufacturer FROM software")
+        assets = cursor.fetchall()
+    if not assets:
+        print("No Software found.")
+        return
+    for asset in assets:
+        print(asset)
 def edit_assets():
-    asset_id = int(input("Enter the asset ID that you would like to edit:"))
+    asset_id = input("Enter the asset ID that you would like to edit:")
 
     with sqlite3.connect("AssetTracking.db") as mydb:
         cursor = mydb.cursor()
@@ -289,12 +362,25 @@ def edit_assets():
                     WHERE asset_id = ?
                 """, (system_name, model, manufacturer, system_type, ipaddress, asset_id))
         print("Asset data successfully changed.")
+def edit_assets2():
+    software_id = input("Enter the software ID (first number in the software list):")
+
+    with sqlite3.connect("AssetTracking.db") as mydb:
+        cursor = mydb.cursor()
+        cursor.execute("SELECT * FROM software WHERE rowid = ?", (software_id,))
+        if cursor.fetchone() is None:
+            print("software not found.")
+            return
+        name = input("enter new software name:")
+        version = input("enter a new version:")
+        cursor.execute("UPDATE software SET name = ?, version = ? WHERE rowid = ?",
+                       (name, version, software_id))
+        print("Software data successfully changed.")
 def delete_asset():
     asset_id = input("Enter the asset ID that you would like to delete:")
     
     with sqlite3.connect("AssetTracking.db") as mydb:
         cursor = mydb.cursor()
-
         cursor.execute("""
             DELETE FROM Assets WHERE asset_id = ?
         """, (asset_id,))
@@ -302,8 +388,37 @@ def delete_asset():
         if cursor.rowcount == 0:
             print("Asset not found.")
         else:
+            cursor.execute("DELETE FROM software WHERE asset_ID =?", (asset_id,))
             print ("Asset has been deleted.") 
+def delete_asset2():
+    software_id = input("Enter the software ID that you would like to delete:")
+    
+    with sqlite3.connect("AssetTracking.db") as mydb:
+        cursor = mydb.cursor()
+        cursor.execute("""
+            DELETE FROM software WHERE rowid = ?
+        """, (software_id,))
 
+        if cursor.rowcount == 0:
+            print("Software not found.")
+        else:
+            print ("Software has been deleted.")  
+def delete_all_software():
+    #Removes every software record linked to one asset, keeping the asset itself
+    asset_id = input("Enter the asset ID whose software you want to delete:").strip()
+    confirm = input(f"Delete ALL software for asset {asset_id}? (y/n):").strip().lower()
+    if confirm != "y":
+        print("Nothing deleted.")
+        return
+
+    with sqlite3.connect("AssetTracking.db") as mydb:
+        cursor = mydb.cursor()
+        cursor.execute("DELETE FROM software WHERE asset_id = ?", (asset_id,))
+
+        if cursor.rowcount == 0:
+            print("No software found for that asset.")
+        else:
+            print(f"Deleted {cursor.rowcount} software records.")
 def purchase_menu():
     #This is dysplaying what all the options are.
     print("Welcome to the Scottish Glen purchase system")
@@ -340,10 +455,10 @@ def adding_purchase():
         cursor = mydb.cursor()
         cursor.execute("""
             INSERT INTO Purchases
-            (asset_id, desription, purchase_date)
+            (asset_id, description, purchase_date)
             VALUES(?, ?, ?)
         """, (asset_id, description, purchase_date))
-    print(f"employee tracked: {asset_id} - {description} - {purchase_date} ")
+    print(f"Purchase Tracked: tracked: {asset_id} - {description} - {purchase_date}")
 def view_purchases():
     #This function will show all the purchase data currently collected
     with sqlite3.connect("AssetTracking.db") as mydb:
@@ -380,7 +495,7 @@ def edit_purchase():
             UPDATE Purchases
             SET asset_id = ?, description = ?, purchase_date = ?
             WHERE purchase_id = ?
-        """, (asset_id, description, purchase_date))
+        """, (asset_id, description, purchase_date, purchase_id))
     print("purchase data successfully changed.")
 def delete_purchase():
     purchase_id = input("Enter the purchase ID that you would like to delete:")
@@ -390,7 +505,7 @@ def delete_purchase():
 
         cursor.execute("""
             DELETE FROM Purchases WHERE purchase_id = ?
-        """, (purchase_id))
+        """, (purchase_id,))
 
         if cursor.rowcount == 0:
             print("Purchase not found.")
@@ -400,49 +515,61 @@ def delete_purchase():
 
 def main():
     create_database()
-    main_menu()
-    choice = select_option1()
-    if choice == 1:
-        employee_menu()
-        choice = select_option3()
+    while True:
+        main_menu()
+        choice = select_option1()
         if choice == 1:
-            adding_employee()
+            employee_menu()
+            choice = select_option3()
+            if choice == 1:
+                adding_employee()
+            elif choice == 2:
+                view_employees()
+            elif choice == 3:
+                edit_employee()
+            elif choice == 4:
+                delete_employee()
+            elif choice == 5:
+                print("Thanks for using our employee system:")
         elif choice == 2:
-            view_employees()
+            asset_menu()
+            choice = select_option3()
+            if choice == 1:
+                adding_asset1()
+            elif choice == 2:
+                adding_asset2()
+            elif choice == 3:
+                view_assets1()
+            elif choice == 4:
+                view_assets2()
+            elif choice == 5:
+                edit_assets()
+            elif choice == 6:
+                edit_assets2()
+            elif choice == 7:
+                delete_asset()
+            elif choice == 8:
+                delete_asset2()
+            elif choice == 9:
+                delete_all_software()
+            elif choice == 10:
+                print("Thanks for using our tracking system:")
         elif choice == 3:
-            edit_employee()
+            purchase_menu()
+            choice = select_option4()
+            if choice == 1:
+                adding_purchase()
+            elif choice == 2:
+                view_purchases()
+            elif choice == 3:
+                edit_purchase()
+            elif choice == 4:
+                delete_purchase()
+            elif choice == 5:
+                print("Thanks for using our purchase system:")        
         elif choice == 4:
-            delete_employee()
-        elif choice == 5:
-            print("Thanks for using our employee system:")
-    elif choice == 2:
-        asset_menu()
-        choice = select_option3()
-        if choice == 1:
-            adding_asset()
-        elif choice == 2:
-            view_assets()
-        elif choice == 3:
-            edit_assets()
-        elif choice == 4:
-            delete_asset()
-        elif choice == 5:
-            print("Thanks for using our tracking system:")
-    elif choice == 3:
-        purchase_menu()
-        choice = select_option4()
-        if choice == 1:
-            adding_purchase()
-        elif choice == 2:
-            view_purchases()
-        elif choice == 3:
-            edit_purchase()
-        elif choice == 4:
-            delete_purchase()
-        elif choice == 5:
-            print("Thanks for using our purchase system:")        
-    elif choice == 4:
-        print("Thanks for using our system:")
+            print("Thanks for using our system:")
+            break
 # Running processes
 if __name__ == "__main__":
     main()

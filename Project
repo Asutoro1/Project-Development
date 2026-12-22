@@ -8,6 +8,10 @@ import socket
 import subprocess
 import json
 import winreg
+import os
+import hashlib
+import hmac
+import getpass
 
 def create_database():
     #Database and table creation
@@ -64,7 +68,8 @@ def main_menu():
     print("1. enter the employee system")
     print("2. enter the asset tracking system")
     print("3. enter the purchase system")
-    print("4. Exit")
+    print("4. Add A User")
+    print("5. Exit")
     print()
     print("Please select an option from the above menu")
 def select_option1():
@@ -73,7 +78,7 @@ def select_option1():
     while not valid_option:
         try:
             choice = int(input("Option Selected: "))
-            if choice in (1,2,3,4):
+            if choice in (1,2,3,4,5):
                 valid_option = True
             else:
                 print("please enter a valid option")
@@ -511,10 +516,64 @@ def delete_purchase():
             print("Purchase not found.")
         else:
             print ("Purchase has been deleted.") 
+def hash_password(password, salt):
+    return hashlib.pbkdf2_hmac("sha256", password.encode(), salt, 600_000)
 
+def login():
+    with sqlite3.connect("AssetTracking.db") as mydb:
+        cursor = mydb.cursor()
+        cursor.execute("""CREATE TABLE IF NOT EXISTS Users(
+            email TEXT PRIMARY KEY, salt BLOB NOT NULL, password_hash BLOB NOT NULL)""")
+
+        #First run: create the first account
+        if cursor.execute("SELECT COUNT(*) FROM Users").fetchone()[0] == 0:
+            print("Create the first login account")
+            email = input("Email: ").strip().lower()
+            password = getpass.getpass("Password (at least 8 characters): ")
+            while "@" not in email or len(password) < 8:
+                print("Enter a valid email and a longer password.")
+                email = input("Email: ").strip().lower()
+                password = getpass.getpass("Password: ")
+            salt = os.urandom(16)
+            cursor.execute("INSERT INTO Users VALUES (?, ?, ?)",
+                           (email, salt, hash_password(password, salt)))
+            print("Account created. Please log in.")
+
+        #Three attempts to log in
+        for attempt in range(3):
+            email = input("Login email: ").strip().lower()
+            password = getpass.getpass("Password: ")
+            user = cursor.execute(
+                "SELECT salt, password_hash FROM Users WHERE email = ?", (email,)).fetchone()
+            if user and hmac.compare_digest(user[1], hash_password(password, user[0])):
+                print("Login successful!")
+                return True
+            print("Incorrect email or password.")
+    return False
+def add_user():
+    email = input("New user's email: ").strip().lower()
+    password = getpass.getpass("Password (at least 8 characters): ")
+    if "@" not in email or len(password) < 8:
+        print("Invalid email or password too short. User not added.")
+        return
+    if password != getpass.getpass("Type the password again: "):
+        print("Passwords do not match. User not added.")
+        return
+
+    salt = os.urandom(16)
+    try:
+        with sqlite3.connect("AssetTracking.db") as mydb:
+            mydb.execute("INSERT INTO Users VALUES (?, ?, ?)",
+                         (email, salt, hash_password(password, salt)))
+        print("User added.")
+    except sqlite3.IntegrityError:
+        print("That email already has an account.")
 
 def main():
     create_database()
+    if not login():
+        print("Too many failed attempts.")
+        return
     while True:
         main_menu()
         choice = select_option1()
@@ -568,6 +627,8 @@ def main():
             elif choice == 5:
                 print("Thanks for using our purchase system:")        
         elif choice == 4:
+            add_user()
+        elif choice == 5:
             print("Thanks for using our system:")
             break
 # Running processes

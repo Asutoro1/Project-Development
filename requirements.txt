@@ -1,0 +1,6 @@
+Please install the client, server and Project python files.
+
+The Admin Account for this project is Admin@Outlook.com and the password is 1234567890
+
+I have also added a feature to allow more accounts to be created.
+

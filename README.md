@@ -17,6 +17,7 @@ A Python program for tracking employees, hardware, software and purchases, with 
 py Project.py
 ```
 On the first run you'll be asked to create a login.
+If that dosent work check my requirements.txt doccument for an admin account
 
 ## Central database (local testing)
 1. Run `py Project.py` once to create the tables and login.
